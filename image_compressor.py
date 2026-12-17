@@ -4,7 +4,7 @@ Offline image compressor - shrink photos before uploading them to Supabase.
 
 Runs fully on your own computer (no internet, no accounts). Needs only Pillow:
 
-    pip install pillow
+    pip install pillow pillow-heif      (pillow-heif is only needed for iPhone .heic photos)
 
 Usage
 -----
@@ -45,9 +45,21 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+try:  # optional: lets Pillow read iPhone HEIC/HEIF photos
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIC_OK = True
+except ImportError:
+    HEIC_OK = False
+
 Image.MAX_IMAGE_PIXELS = None  # these are your own files; don't trip on big panoramas
 
 EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
+if HEIC_OK:
+    EXTS |= {".heic", ".heif"}
+HEIC_EXTS = {".heic", ".heif"}
+SKIPPED_HEIC: list = []  # HEIC files seen while pillow-heif is missing
+HEIC_HELP = "Found {n} HEIC photo(s) but skipped them. Run:  pip install pillow-heif   then try again."
 MIN_SAVING = 0.05  # keep the original unless the new file is at least 5% smaller
 DEFAULT_QUALITY = {"webp": 88, "jpeg": 88, "keep": 88}
 OUT_EXT = {"webp": ".webp", "jpeg": ".jpg", "png": ".png"}
@@ -88,9 +100,8 @@ def _has_alpha(im: Image.Image) -> bool:
 def _target_format(src: Path, opts: Options) -> str:
     if opts.fmt in ("webp", "jpeg"):
         return opts.fmt
-    return {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp"}.get(
-        src.suffix.lower(), "png"
-    )
+    return {".jpg": "jpeg", ".jpeg": "jpeg", ".png": "png", ".webp": "webp",
+            ".heic": "jpeg", ".heif": "jpeg"}.get(src.suffix.lower(), "png")
 
 
 def _unique(path: Path, used: set, lock: threading.Lock) -> Path:
@@ -175,16 +186,21 @@ def _keep_original(src: Path, dst_dir: Path, before: int, used: set, lock: threa
 def build_jobs(inputs, opts: Options):
     """Turn files/folders into (source file, destination folder) pairs."""
     jobs, seen = [], set()
+    SKIPPED_HEIC.clear()
     out_base = Path(opts.out_dir).expanduser().resolve() if opts.out_dir else None
     for raw in inputs:
         p = Path(raw).expanduser().resolve()
         if p.is_dir():
             out_root = out_base / p.name if out_base else p.with_name(p.name + "_compressed")
             for f in sorted(p.rglob("*")):
+                if f.is_file() and not HEIC_OK and f.suffix.lower() in HEIC_EXTS:
+                    SKIPPED_HEIC.append(f)
                 if (f.is_file() and f.suffix.lower() in EXTS and f not in seen
                         and out_root not in f.parents):
                     seen.add(f)
                     jobs.append((f, out_root / f.relative_to(p).parent))
+        elif p.is_file() and not HEIC_OK and p.suffix.lower() in HEIC_EXTS:
+            SKIPPED_HEIC.append(p)
         elif p.is_file() and p.suffix.lower() in EXTS and p not in seen:
             seen.add(p)
             jobs.append((p, out_base or p.parent / "compressed"))
@@ -256,7 +272,7 @@ def run_gui() -> None:
 
     ttk.Button(btns, text="Add folder...", command=lambda: add([filedialog.askdirectory()])).pack(side="left")
     ttk.Button(btns, text="Add images...", command=lambda: add(filedialog.askopenfilenames(
-        filetypes=[("Images", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff")]))).pack(side="left", padx=6)
+        filetypes=[("Images", "*.jpg *.jpeg *.png *.webp *.bmp *.tif *.tiff *.heic *.heif")]))).pack(side="left", padx=6)
 
     def clear():
         inputs.clear()
@@ -327,6 +343,8 @@ def run_gui() -> None:
                        out_dir=Path(out_var.get()) if out_var.get().strip() else None,
                        keep_metadata=meta_var.get())
         jobs = build_jobs(inputs, opts)
+        if SKIPPED_HEIC:
+            write(HEIC_HELP.format(n=len(SKIPPED_HEIC)))
         if not jobs:
             write("No supported images found.")
             return
@@ -388,8 +406,10 @@ def main(argv=None) -> int:
     opts = Options(fmt=args.format, quality=max(1, min(100, quality)), max_side=max(0, args.max_side),
                    out_dir=Path(args.out) if args.out else None, keep_metadata=args.keep_metadata)
     jobs = build_jobs(args.paths, opts)
+    if SKIPPED_HEIC:
+        print("WARNING: " + HEIC_HELP.format(n=len(SKIPPED_HEIC)) + "\n")
     if not jobs:
-        print("No supported images found (jpg, png, webp, bmp, tiff).")
+        print("No supported images found (jpg, png, webp, bmp, tiff, heic).")
         return 1
     print(f"Compressing {len(jobs)} images ({opts.fmt}, quality {opts.quality})...\n")
     results = run_jobs(jobs, opts, on_result=lambda r: print(format_result(r), flush=True), workers=args.workers)
