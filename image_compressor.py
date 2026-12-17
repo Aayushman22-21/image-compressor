@@ -11,14 +11,17 @@ Usage
     python image_compressor.py                      # opens a simple window
     python image_compressor.py my_photos/           # compress a whole folder (recursive)
     python image_compressor.py a.jpg b.png          # compress specific files
-    python image_compressor.py my_photos/ -q 85 -m 2560 -f webp
+    python image_compressor.py my_photos/ -f jpg -q 85 -m 2560
 
 Originals are NEVER touched. Output goes to "<folder>_compressed" next to the
 folder (or a "compressed" folder next to single files), or wherever you pass -o.
 
 Quality notes
 -------------
-* Default is WebP at quality 88: a high-quality setting that is typically ~50% smaller
+* Output format is your choice: jpg (default, opens everywhere), webp (about 30% smaller
+  than jpg at the same quality) or keep. Whatever the input (HEIC, PNG, WebP, BMP...),
+  jpg mode always gives you .jpg files.
+* WebP at quality 88: a high-quality setting that is typically ~50% smaller
   than a camera JPEG with no visible difference at normal viewing size. All modern
   browsers/apps display WebP. Lower it (-q 80) for smaller files with slight softening
   of fine detail/noise; raise it (-q 92) for near-lossless.
@@ -62,6 +65,9 @@ SKIPPED_HEIC: list = []  # HEIC files seen while pillow-heif is missing
 HEIC_HELP = "Found {n} HEIC photo(s) but skipped them. Run:  pip install pillow-heif   then try again."
 MIN_SAVING = 0.05  # keep the original unless the new file is at least 5% smaller
 DEFAULT_QUALITY = {"webp": 88, "jpeg": 88, "keep": 88}
+SAME_EXT = {"jpeg": {".jpg", ".jpeg"}, "webp": {".webp"}, "png": {".png"}}
+
+
 def norm_fmt(f: str) -> str:
     """Accept "jpg" as a friendly name for "jpeg"."""
     f = f.lower()
@@ -73,7 +79,7 @@ OUT_EXT = {"webp": ".webp", "jpeg": ".jpg", "png": ".png"}
 
 @dataclass
 class Options:
-    fmt: str = "webp"            # webp | jpeg | keep
+    fmt: str = "jpeg"            # jpeg | webp | keep
     quality: int = 88            # 1-100 (ignored for PNG, which is lossless)
     max_side: int = 0            # 0 = keep full resolution
     out_dir: Path | None = None  # None = next to the originals
@@ -171,7 +177,8 @@ def compress_file(src: Path, dst_dir: Path, opts: Options, used: set, lock: thre
             im.save(buf, pil_format, **params)
             data = buf.getvalue()
 
-        if len(data) > before * (1 - MIN_SAVING):
+        already_target = src.suffix.lower() in SAME_EXT[fmt]
+        if already_target and len(data) > before * (1 - MIN_SAVING):
             return _keep_original(src, dst_dir, before, used, lock)
 
         dst_dir.mkdir(parents=True, exist_ok=True)
@@ -230,8 +237,9 @@ def run_jobs(jobs, opts: Options, on_result=None, workers: int | None = None):
 
 def format_result(r: Result) -> str:
     if r.status == "compressed":
-        pct = (1 - r.after / r.before) * 100
-        return f"{r.src.name}: {human(r.before)} -> {human(r.after)}  (-{pct:.0f}%)"
+        pct = (r.after / r.before - 1) * 100
+        sign = "+" if pct > 0 else "-"
+        return f"{r.src.name}: {human(r.before)} -> {human(r.after)}  ({sign}{abs(pct):.0f}%)"
     if r.status == "kept original":
         return f"{r.src.name}: already small, copied unchanged ({human(r.before)})"
     return f"{r.src.name}: {r.status}"
@@ -288,15 +296,15 @@ def run_gui() -> None:
     # settings
     sf = ttk.LabelFrame(root, text="2. Settings")
     sf.pack(fill="x", **pad)
-    fmt_var = tk.StringVar(value="webp")
-    qual_var = tk.IntVar(value=DEFAULT_QUALITY["webp"])
+    fmt_var = tk.StringVar(value="jpg")
+    qual_var = tk.IntVar(value=DEFAULT_QUALITY["jpeg"])
     side_var = tk.StringVar(value="0")
     meta_var = tk.BooleanVar(value=False)
     out_var = tk.StringVar(value="")
 
-    ttk.Label(sf, text="Format").grid(row=0, column=0, sticky="w", padx=8, pady=4)
+    ttk.Label(sf, text="Output format").grid(row=0, column=0, sticky="w", padx=8, pady=4)
     fmt_box = ttk.Combobox(sf, textvariable=fmt_var, state="readonly", width=12,
-                           values=["webp", "jpg", "keep"])
+                           values=["jpg", "webp", "keep"])
     fmt_box.grid(row=0, column=1, sticky="w")
     ttk.Label(sf, text="webp = smallest | jpg = works everywhere | keep = same format as original",
               foreground="gray").grid(row=0, column=2, sticky="w", padx=8)
@@ -388,8 +396,8 @@ def run_gui() -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Offline image compressor (originals are never modified).")
     ap.add_argument("paths", nargs="*", help="image files and/or folders (folders are searched recursively)")
-    ap.add_argument("-f", "--format", choices=["webp", "jpg", "jpeg", "keep"], default="webp",
-                    help="output format (default: webp)")
+    ap.add_argument("-f", "--format", choices=["jpg", "webp", "keep"], default="jpg",
+                    help="output format: jpg (default), webp (smaller), keep (same as input)")
     ap.add_argument("-q", "--quality", type=int, help="1-100 (default: 88; 80 = smaller, 92 = near-lossless)")
     ap.add_argument("-m", "--max-side", type=int, default=0,
                     help="shrink so the longest side is at most this many px (default: off)")
