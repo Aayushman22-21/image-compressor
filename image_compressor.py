@@ -62,6 +62,12 @@ SKIPPED_HEIC: list = []  # HEIC files seen while pillow-heif is missing
 HEIC_HELP = "Found {n} HEIC photo(s) but skipped them. Run:  pip install pillow-heif   then try again."
 MIN_SAVING = 0.05  # keep the original unless the new file is at least 5% smaller
 DEFAULT_QUALITY = {"webp": 88, "jpeg": 88, "keep": 88}
+def norm_fmt(f: str) -> str:
+    """Accept "jpg" as a friendly name for "jpeg"."""
+    f = f.lower()
+    return "jpeg" if f == "jpg" else f
+
+
 OUT_EXT = {"webp": ".webp", "jpeg": ".jpg", "png": ".png"}
 
 
@@ -290,9 +296,9 @@ def run_gui() -> None:
 
     ttk.Label(sf, text="Format").grid(row=0, column=0, sticky="w", padx=8, pady=4)
     fmt_box = ttk.Combobox(sf, textvariable=fmt_var, state="readonly", width=12,
-                           values=["webp", "jpeg", "keep"])
+                           values=["webp", "jpg", "keep"])
     fmt_box.grid(row=0, column=1, sticky="w")
-    ttk.Label(sf, text="webp = smallest | jpeg = most compatible | keep = same format as original",
+    ttk.Label(sf, text="webp = smallest | jpg = works everywhere | keep = same format as original",
               foreground="gray").grid(row=0, column=2, sticky="w", padx=8)
 
     ttk.Label(sf, text="Quality").grid(row=1, column=0, sticky="w", padx=8, pady=4)
@@ -314,7 +320,7 @@ def run_gui() -> None:
     ttk.Checkbutton(sf, text="Keep metadata (EXIF / GPS)", variable=meta_var
                     ).grid(row=5, column=0, columnspan=3, sticky="w", padx=8, pady=4)
 
-    fmt_box.bind("<<ComboboxSelected>>", lambda _e: qual_var.set(DEFAULT_QUALITY[fmt_var.get()]))
+    fmt_box.bind("<<ComboboxSelected>>", lambda _e: qual_var.set(DEFAULT_QUALITY[norm_fmt(fmt_var.get())]))
 
     # run
     bar = ttk.Progressbar(root, mode="determinate")
@@ -339,7 +345,7 @@ def run_gui() -> None:
         except ValueError:
             write("Max side must be a number (0 for no resize).")
             return
-        opts = Options(fmt=fmt_var.get(), quality=int(qual_var.get()), max_side=side,
+        opts = Options(fmt=norm_fmt(fmt_var.get()), quality=int(qual_var.get()), max_side=side,
                        out_dir=Path(out_var.get()) if out_var.get().strip() else None,
                        keep_metadata=meta_var.get())
         jobs = build_jobs(inputs, opts)
@@ -382,7 +388,7 @@ def run_gui() -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Offline image compressor (originals are never modified).")
     ap.add_argument("paths", nargs="*", help="image files and/or folders (folders are searched recursively)")
-    ap.add_argument("-f", "--format", choices=["webp", "jpeg", "keep"], default="webp",
+    ap.add_argument("-f", "--format", choices=["webp", "jpg", "jpeg", "keep"], default="webp",
                     help="output format (default: webp)")
     ap.add_argument("-q", "--quality", type=int, help="1-100 (default: 88; 80 = smaller, 92 = near-lossless)")
     ap.add_argument("-m", "--max-side", type=int, default=0,
@@ -392,6 +398,7 @@ def main(argv=None) -> int:
     ap.add_argument("--workers", type=int, help="parallel workers (default: up to 4)")
     ap.add_argument("--gui", action="store_true", help="open the window")
     args = ap.parse_args(argv)
+    args.format = norm_fmt(args.format)
 
     if args.gui or not args.paths:
         try:
